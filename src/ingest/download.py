@@ -38,8 +38,16 @@ DEFAULT_SECTIONS: dict[str, int] = {
     "handbook/security": 15,
     "handbook/finance": 10,
     "handbook/tools-and-tips": 10,
-    "handbook/engineering": 10,
 }
+
+# Key pages that are always downloaded, whatever the section caps. Section caps take the
+# shallowest pages first, so important pages one folder deeper can be missed otherwise.
+MUST_INCLUDE: list[str] = [
+    # GitLab's values were renamed "Operating Principles" (handbook/values redirects here)
+    "content/handbook/company/operating-principles/_index.md",
+    "content/handbook/company/operating-principles/ownership-mindset.md",
+    "content/handbook/security/password-guidelines.md",
+]
 
 MIN_BYTES = 800  # skip stub pages that are mostly front matter or links
 MAX_LIST_PAGES = 5  # tree listing pages (100 entries each) per section
@@ -95,35 +103,64 @@ def _list_markdown(client: httpx.Client, section: str) -> list[str]:
     return sorted(paths, key=lambda p: (p.count("/"), p))
 
 
+def _fetch_page(
+    client: httpx.Client, repo_path: str, out_dir: Path, reuse_existing: bool
+) -> DownloadedPage | None:
+    """Save one page under out_dir; None if it is missing, unreachable or a stub."""
+    local = repo_path.removeprefix(f"{CONTENT_ROOT}/")
+    dest = out_dir / local
+    if reuse_existing and dest.exists() and dest.stat().st_size >= MIN_BYTES:
+        return DownloadedPage(repo_path, local, repo_path_to_url(repo_path))
+    resp = _get_with_retry(client, f"{RAW_BASE}/{quote(repo_path)}")
+    if resp is None or resp.status_code != 200 or len(resp.content) < MIN_BYTES:
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(resp.content)
+    return DownloadedPage(repo_path, local, repo_path_to_url(repo_path))
+
+
 def download_handbook(
     out_dir: Path,
     sections: dict[str, int] | None = None,
     limit: int | None = None,
     client: httpx.Client | None = None,
+    must_include: list[str] | None = None,
+    reuse_existing: bool = True,
 ) -> list[DownloadedPage]:
-    """Download up to `limit` pages across `sections` into out_dir. Returns the manifest."""
-    sections = sections or DEFAULT_SECTIONS
+    """Download must-include pages, then up to `limit` pages across `sections`.
+
+    Pages already on disk are reused unless reuse_existing=False. Returns the manifest.
+    """
+    sections = DEFAULT_SECTIONS if sections is None else sections
+    must_include = MUST_INCLUDE if must_include is None else must_include
     own_client = client is None
     client = client or httpx.Client(
         timeout=30, follow_redirects=True, headers={"User-Agent": "agentic-rag-ingest"}
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     pages: list[DownloadedPage] = []
+    seen: set[str] = set()
     try:
+        for repo_path in must_include:
+            page = _fetch_page(client, repo_path, out_dir, reuse_existing)
+            if page:
+                pages.append(page)
+                seen.add(repo_path)
+            else:
+                log.warning("must-include page unavailable: %s", repo_path)
+
         for section, cap in sections.items():
             got = 0
             for repo_path in _candidates(client, section):
                 if got >= cap or (limit is not None and len(pages) >= limit):
                     break
-                resp = _get_with_retry(client, f"{RAW_BASE}/{quote(repo_path)}")
-                if resp is None or resp.status_code != 200 or len(resp.content) < MIN_BYTES:
+                if repo_path in seen:
                     continue
-                local = repo_path.removeprefix(f"{CONTENT_ROOT}/")
-                dest = out_dir / local
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(resp.content)
-                pages.append(DownloadedPage(repo_path, local, repo_path_to_url(repo_path)))
-                got += 1
+                page = _fetch_page(client, repo_path, out_dir, reuse_existing)
+                if page:
+                    pages.append(page)
+                    seen.add(repo_path)
+                    got += 1
             log.info("section %s: %d pages", section, got)
     finally:
         if own_client:

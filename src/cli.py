@@ -58,5 +58,41 @@ def search(query: str, k: int = 5) -> None:
         typer.echo(f"       {r['metadata']['url']}")
 
 
+@app.command("seed-hr")
+def seed_hr() -> None:
+    """(Re)create the fictional HR SQLite database used by the sql_query tool."""
+    from agent.hr_db import create_hr_db
+    from config import get_settings
+
+    path = create_hr_db(get_settings().sqlite_path)
+    typer.echo(f"Created {path}")
+
+
+@app.command()
+def ask(question: str, trace: bool = typer.Option(True, help="show the agent's steps")) -> None:
+    """Ask the agent a question."""
+    import sys
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    sys.stdout.reconfigure(encoding="utf-8")
+    from agent.graph import ask as run
+    from agent.graph import build_agent
+
+    result = run(build_agent(), question)
+    if trace:
+        typer.echo("Steps:")
+        for step in result.get("steps", []):
+            typer.echo(f"  - {step}")
+        typer.echo(f"Tools used: {', '.join(result.get('tools_used', [])) or 'none'}\n")
+    typer.echo(result["answer"])
+    if result.get("sources"):
+        typer.echo("\nSources:")
+        for src in result["sources"]:
+            label = f"[{src['n']}] " if "n" in src else ""
+            where = f"{src['title']} > {src['section']}" if src["section"] else src["title"]
+            typer.echo(f"  {label}{where}  {src['url']}")
+
+
 if __name__ == "__main__":
     app()

@@ -77,6 +77,31 @@ def test_hybrid_fixes_vector_only_miss():
     assert vector_only.retrieve("security incident", k=1)[0]["id"] == "harassment"
 
 
+class KeywordReranker:
+    """Scores a chunk 1.0 if the query's last word appears in it, else 0.0."""
+
+    def rerank(self, query, candidates, k):
+        word = query.lower().split()[-1]
+        scored = [{**c, "score": float(word in c["text"].lower())} for c in candidates]
+        return sorted(scored, key=lambda c: c["score"], reverse=True)[:k]
+
+
+def test_retrieve_multi_keeps_best_score_across_phrasings():
+    # Against the original question ("... values") the password chunk scores 0. Against the
+    # rewrite ("... 1password") it scores 1, so it must survive into the results.
+    retriever = HybridRetriever(FakeVector(), BM25Index(CHUNKS), KeywordReranker())
+    top = retriever.retrieve_multi(["company values", "tool 1password"], k=1)
+    assert top[0]["id"] == "password"
+    assert top[0]["score"] == 1.0
+
+
+def test_retrieve_multi_dedupes_queries_and_results():
+    retriever = HybridRetriever(FakeVector(), BM25Index(CHUNKS), KeywordReranker())
+    results = retriever.retrieve_multi(["security incident", "security incident ", ""], k=10)
+    ids = [r["id"] for r in results]
+    assert len(ids) == len(set(ids))
+
+
 class ReverseReranker:
     def rerank(self, query, candidates, k):
         return list(reversed(candidates))[:k]

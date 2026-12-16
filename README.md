@@ -5,7 +5,7 @@ An AI agent that answers employee questions over a company knowledge base, using
 whether to **search documents**, **query structured HR data with SQL**, or **ask a clarifying
 question**, and every answer cites its sources.
 
-> Status: 🚧 in progress (Phase 3 of 6 done: hybrid retrieval)
+> Status: 🚧 in progress (Phase 4 of 6 done: the agent)
 
 ## Architecture
 
@@ -22,7 +22,7 @@ _Diagram coming in Phase 4._
 
 ## Tech stack
 
-Python 3.11 · uv · LangGraph · Groq (Llama 3.3) · Chroma · BM25 · MLflow · Streamlit · FastAPI · Databricks
+Python 3.11 · uv · LangGraph · Groq (gpt-oss-120b) · Chroma · BM25 · MLflow · Streamlit · FastAPI · Databricks
 
 ## Quickstart
 
@@ -34,7 +34,30 @@ uv run pytest                  # run tests
 uv run agentic-rag ingest      # download ~200 handbook pages, chunk, embed into Chroma
 uv run agentic-rag search "What is the parental leave policy?"
 uv run python scripts/sample_questions.py   # top-5 chunks for 10 sample questions
+uv run agentic-rag ask "Can I take time off when my baby is born?"
+uv run agentic-rag ask "Who manages the Security department?"
 ```
+
+## Agent
+
+```
+START -> route --docs----> search_docs -> grade --enough--> answer_docs -> END
+           |                    ^           |
+           |                    +- rewrite -+  (not enough: one retry with a new query)
+           +--sql-----> sql_query -> answer_sql -> END
+           +--clarify-> ask_clarification -> END
+```
+
+- **route:** the LLM picks docs / SQL / clarify and writes 2-3 handbook-style rephrasings
+  of the question ("baby is born" -> "parental leave policy")
+- **search_docs:** hybrid search with every rephrasing, fused with RRF, reranked
+- **grade:** the LLM checks whether the excerpts answer the question; if not, it writes a
+  new query and searches once more
+- **sql_query:** LLM-written SQL over a fictional HR database (SQLite), validated as a
+  single SELECT and run on a read-only connection
+- **ask_clarification:** for vague questions, or "my" questions when the user is unknown
+- **Citations:** answers cite numbered excerpts; only sources actually cited are returned
+- **LLM:** Groq `openai/gpt-oss-120b` behind an `LLM` interface (swappable for Databricks)
 
 ## Retrieval pipeline
 
@@ -53,6 +76,7 @@ Early eyeball check on 10 sample questions (top-1 result is the right section):
 |---|---|
 | Vector only (Phase 2) | 5 / 10 |
 | Hybrid + reranker | 7 / 10 |
+| + must-include key pages (password guidelines, operating principles) | 8 / 10 |
 
 Example: *"How do I report a security incident?"* went from *Anti-Harassment > Reporting a
 Physical Threat* to *Security > Reporting an Incident*. Proper metrics come in Phase 5.
@@ -62,7 +86,7 @@ Physical Threat* to *Security > Reporting an Incident*. Proper metrics come in P
 - [x] Phase 1: Project scaffold
 - [x] Phase 2: Ingestion pipeline (172 pages → 3,452 chunks, `agentic-rag ingest`)
 - [x] Phase 3: Hybrid retrieval (vector + BM25, RRF) + cross-encoder reranking
-- [ ] Phase 4: LangGraph agent
+- [x] Phase 4: LangGraph agent (routing, query rewriting, self-check retry, SQL, citations)
 - [ ] Phase 5: Evaluation + Streamlit UI
 - [ ] Phase 6: Databricks port
 

@@ -39,14 +39,35 @@ class HybridRetriever:
         self.candidates = candidates
         self.mode = mode
 
-    def retrieve(self, query: str, k: int = 5) -> list[dict]:
+    def _ranked_lists(self, query: str) -> list[list[dict]]:
         lists = []
         if self.mode in ("hybrid", "vector"):
             lists.append(self.vector.query(query, k=self.candidates))
         if self.mode in ("hybrid", "bm25"):
             lists.append(self.bm25.search(query, k=self.candidates))
-        fused = rrf(lists, top_n=self.candidates)
+        return lists
+
+    def retrieve(self, query: str, k: int = 5) -> list[dict]:
+        fused = rrf(self._ranked_lists(query), top_n=self.candidates)
         return self.reranker.rerank(query, fused, k)
+
+    def retrieve_multi(self, queries: list[str], k: int = 5) -> list[dict]:
+        """Search with several phrasings (the question plus LLM rewrites), fuse every list with
+        RRF, then rerank each candidate against EVERY phrasing and keep its best score.
+
+        Reranking only against the original question would undo the rewrites: a chunk found
+        via "operating principles" scores low against "company values" if it never uses the
+        word "values". Taking the max lets a chunk win on whichever phrasing fits it best.
+        """
+        queries = list(dict.fromkeys(q.strip() for q in queries if q.strip()))
+        lists = [lst for q in queries for lst in self._ranked_lists(q)]
+        fused = rrf(lists, top_n=self.candidates * 2)
+        best: dict[str, dict] = {}
+        for q in queries:
+            for item in self.reranker.rerank(q, fused, len(fused)):
+                if item["id"] not in best or item["score"] > best[item["id"]]["score"]:
+                    best[item["id"]] = item
+        return sorted(best.values(), key=lambda x: x["score"], reverse=True)[:k]
 
 
 def build_retriever(reranker: str = "cross-encoder", mode: str = "hybrid") -> HybridRetriever:
