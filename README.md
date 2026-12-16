@@ -5,7 +5,7 @@ An AI agent that answers employee questions over a company knowledge base, using
 whether to **search documents**, **query structured HR data with SQL**, or **ask a clarifying
 question**, and every answer cites its sources.
 
-> Status: 🚧 in progress (Phase 2 of 6 done: ingestion)
+> Status: 🚧 in progress (Phase 3 of 6 done: hybrid retrieval)
 
 ## Architecture
 
@@ -33,13 +33,35 @@ cp .env.example .env           # then add your GROQ_API_KEY
 uv run pytest                  # run tests
 uv run agentic-rag ingest      # download ~200 handbook pages, chunk, embed into Chroma
 uv run agentic-rag search "What is the parental leave policy?"
+uv run python scripts/sample_questions.py   # top-5 chunks for 10 sample questions
 ```
+
+## Retrieval pipeline
+
+```
+question ─┬─► BM25   (top 20) ──┐
+          └─► vector (top 20) ──┴─► RRF fusion ─► cross-encoder reranker ─► top 5
+```
+
+- **BM25** catches exact terms (product names, acronyms); **vectors** catch paraphrases
+- **RRF** merges the two lists by rank, so no score normalisation is needed
+- **Reranker:** `ms-marco-MiniLM-L-6-v2` cross-encoder (ONNX via fastembed, CPU)
+
+Early eyeball check on 10 sample questions (top-1 result is the right section):
+
+| Setup | Correct top-1 |
+|---|---|
+| Vector only (Phase 2) | 5 / 10 |
+| Hybrid + reranker | 7 / 10 |
+
+Example: *"How do I report a security incident?"* went from *Anti-Harassment > Reporting a
+Physical Threat* to *Security > Reporting an Incident*. Proper metrics come in Phase 5.
 
 ## Roadmap
 
 - [x] Phase 1: Project scaffold
 - [x] Phase 2: Ingestion pipeline (172 pages → 3,452 chunks, `agentic-rag ingest`)
-- [ ] Phase 3: Hybrid retrieval + reranking
+- [x] Phase 3: Hybrid retrieval (vector + BM25, RRF) + cross-encoder reranking
 - [ ] Phase 4: LangGraph agent
 - [ ] Phase 5: Evaluation + Streamlit UI
 - [ ] Phase 6: Databricks port
