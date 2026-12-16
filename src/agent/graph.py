@@ -1,7 +1,7 @@
 """The LangGraph agent.
 
-    START -> route --docs--> search_docs -> grade --enough--> answer_docs -> END
-               |                  ^          |
+    START -> route --docs--> search_docs -> grade --enough--> answer_docs -> verify -> END
+               |                  ^          |                  (revise once if unsupported)
                |                  +- rewrite <+ (not enough, max 1 retry)
                +--sql----> sql_query -> answer_sql -> END
                +--clarify-> clarify -> END
@@ -21,6 +21,7 @@ from agent import prompts
 from agent.hr_db import SCHEMA_DESCRIPTION
 from agent.llm import LLM
 from agent.tools import SQLError, ask_clarification, search_docs, sql_query
+from agent.verify import find_unsupported
 
 MAX_SEARCHES = 2  # first search + one retry with a rewritten query
 
@@ -63,13 +64,17 @@ class AgentState(TypedDict, total=False):
     sources: list[dict]
     tools_used: list[str]
     steps: list[str]  # human-readable trace, shown in the UI
+    unsupported: list[str]  # answer details not found in the excerpts (after one revision)
 
 
 def _format_excerpts(chunks: list[dict]) -> str:
-    return "\n\n".join(
-        f"[{i}] {c['metadata']['title']} > {c['metadata']['section']}\n{c['text']}"
-        for i, c in enumerate(chunks, 1)
-    )
+    parts = []
+    for i, c in enumerate(chunks, 1):
+        head = f"[{i}] {c['metadata']['title']} > {c['metadata']['section']}"
+        if c.get("page_summary"):
+            head += f"\n(Page intro: {c['page_summary']})"
+        parts.append(f"{head}\n{c['text']}")
+    return "\n\n".join(parts)
 
 
 def cited_sources(answer: str, chunks: list[dict]) -> list[dict]:
@@ -129,6 +134,27 @@ def build_graph(llm: LLM, retriever, db_path: Path):
         return {"answer": text, "sources": cited_sources(text, chunks),
                 "steps": [*state["steps"], "answer_docs"]}
 
+    def verify(state: AgentState) -> AgentState:
+        """Check the answer's acronyms, quotes, numbers, emails and links against the excerpts.
+        If any are missing, ask for one revision, then check again."""
+        chunks = state["chunks"]
+        excerpts = _format_excerpts(chunks)
+        issues = find_unsupported(state["answer"], excerpts)
+        if not issues:
+            return {"unsupported": [], "steps": [*state["steps"], "verify -> grounded"]}
+        steps = [*state["steps"], f"verify -> unsupported: {', '.join(issues)}"]
+        revised = llm.complete(
+            prompts.ANSWER_DOCS,
+            f"Question: {state['question']}\n\nExcerpts:\n{excerpts}\n\n"
+            f"Previous answer:\n{state['answer']}\n\n"
+            + prompts.REVISE.format(issues="\n".join(f"- {i}" for i in issues)),
+        )
+        remaining = find_unsupported(revised, excerpts)
+        steps.append("revise -> " + (f"still unsupported: {', '.join(remaining)}"
+                                     if remaining else "grounded"))
+        return {"answer": revised, "sources": cited_sources(revised, chunks),
+                "unsupported": remaining, "steps": steps}
+
     def run_sql(state: AgentState) -> AgentState:
         user = state["question"]
         steps = list(state["steps"])
@@ -166,7 +192,7 @@ def build_graph(llm: LLM, retriever, db_path: Path):
 
     g = StateGraph(AgentState)
     for name, fn in [("route", route), ("search_docs", do_search), ("grade", grade),
-                     ("answer_docs", answer_docs), ("sql_query", run_sql),
+                     ("answer_docs", answer_docs), ("verify", verify), ("sql_query", run_sql),
                      ("answer_sql", answer_sql), ("clarify", clarify)]:
         g.add_node(name, fn)
     g.add_edge(START, "route")
@@ -175,7 +201,8 @@ def build_graph(llm: LLM, retriever, db_path: Path):
     g.add_edge("search_docs", "grade")
     g.add_conditional_edges("grade", lambda s: s["next"],
                             {"answer": "answer_docs", "retry": "search_docs"})
-    g.add_edge("answer_docs", END)
+    g.add_edge("answer_docs", "verify")
+    g.add_edge("verify", END)
     g.add_edge("sql_query", "answer_sql")
     g.add_edge("answer_sql", END)
     g.add_edge("clarify", END)

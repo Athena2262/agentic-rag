@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     llm_provider: str = "groq"
     groq_api_key: str = ""
-    llm_model: str = "openai/gpt-oss-120b"
+    llm_model: str = "qwen/qwen3.8-27b"
 
     embedding_provider: str = "local"
 

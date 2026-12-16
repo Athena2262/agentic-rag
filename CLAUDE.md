@@ -7,7 +7,7 @@ query structured data with SQL, or ask a clarifying question. Every answer cites
 
 ## Stack
 - Python 3.11, uv, LangGraph for the agent, Chroma (local) for vectors
-- LLM: Groq (openai/gpt-oss-120b); embeddings: local (Chroma ONNX MiniLM)
+- LLM: Groq (qwen/qwen3.8-27b); embeddings: local (Chroma ONNX MiniLM)
 - Embeddings + LLM behind a provider interface (swap later to Databricks)
 - MLflow for tracing + evaluation
 - Streamlit UI, FastAPI backend

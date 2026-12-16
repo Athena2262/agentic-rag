@@ -13,6 +13,7 @@ from typing import Protocol
 
 from retrieval.bm25 import BM25Index
 from retrieval.fusion import rrf
+from retrieval.page_context import PageSummaries
 from retrieval.rerank import NoopReranker, Reranker
 
 
@@ -38,6 +39,7 @@ class HybridRetriever:
         self.reranker = reranker or NoopReranker()
         self.candidates = candidates
         self.mode = mode
+        self.pages = PageSummaries(bm25.chunks)
 
     def _ranked_lists(self, query: str) -> list[list[dict]]:
         lists = []
@@ -67,7 +69,8 @@ class HybridRetriever:
             for item in self.reranker.rerank(q, fused, len(fused)):
                 if item["id"] not in best or item["score"] > best[item["id"]]["score"]:
                     best[item["id"]] = item
-        return sorted(best.values(), key=lambda x: x["score"], reverse=True)[:k]
+        top = sorted(best.values(), key=lambda x: x["score"], reverse=True)[:k]
+        return self.pages.attach(top)
 
 
 def build_retriever(reranker: str = "cross-encoder", mode: str = "hybrid") -> HybridRetriever:

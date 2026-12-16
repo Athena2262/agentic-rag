@@ -52,7 +52,16 @@ Rules:
   own country's page. Don't add this suggestion when no country-specific excerpts are used.
 - If excerpts disagree or one describes something as former, replaced or historical, prefer
   the current version and say what changed.
-- Do not invent policy details, numbers, links or names."""
+- Do not invent policy details, numbers, links or names.
+- Write names, team names, page titles and acronyms exactly as they appear in the excerpts.
+  Never create an acronym, and never expand one unless the excerpts spell it out."""
+
+REVISE = """Your previous answer contains details that do not appear in the excerpts:
+{issues}
+
+Rewrite the answer so that every detail comes from the excerpts. Correct each listed item to
+the excerpts' exact wording, or remove it if the excerpts don't support it. Keep the same
+citation style ([1], [2]...). Reply with only the revised answer."""
 
 ANSWER_SQL = """You are GitLab's internal knowledge assistant. Answer the question using ONLY the
 SQL result below, which comes from the (fictional) HR database. Be concise. If the result is

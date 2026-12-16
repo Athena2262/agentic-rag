@@ -5,7 +5,8 @@ from retrieval.rerank import NoopReranker
 
 
 def _chunk(id_, text):
-    return {"id": id_, "text": text, "metadata": {"title": id_, "section": "", "url": id_}}
+    return {"id": id_, "text": text, "metadata": {"title": id_, "section": "", "url": id_,
+                                                  "doc_id": id_, "chunk_index": 0}}
 
 
 CHUNKS = [

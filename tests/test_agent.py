@@ -103,6 +103,25 @@ def test_docs_path_answers_with_citations(db):
     assert retriever.calls == [["baby is born?", "parental leave policy"]]
 
 
+def test_unsupported_details_trigger_one_revision(db):
+    # FakeRetriever chunks contain only "text 1" / "text 2": "SEON" and "40" are invented
+    llm = FakeLLM([RouteDecision(route="docs"), Grade(sufficient=True)],
+                  completions=["Contact the SEON team within 40 days [1].",
+                               "Contact the team described in [1]."])
+    out = build_graph(llm, FakeRetriever(), db).invoke({"question": "Who do I contact?"})
+    assert out["answer"] == "Contact the team described in [1]."
+    assert out["unsupported"] == []
+    assert any("unsupported: SEON, 40" in s for s in out["steps"])
+    assert llm.calls.count("complete") == 2  # answer + one revision
+
+
+def test_grounded_answer_is_not_revised(db):
+    llm = FakeLLM([RouteDecision(route="docs"), Grade(sufficient=True)], answer="See [1].")
+    out = build_graph(llm, FakeRetriever(), db).invoke({"question": "q"})
+    assert llm.calls.count("complete") == 1
+    assert "verify -> grounded" in out["steps"]
+
+
 def test_insufficient_context_triggers_one_rewrite(db):
     llm = FakeLLM([RouteDecision(route="docs"),
                    Grade(sufficient=False, better_query="operating principles"),

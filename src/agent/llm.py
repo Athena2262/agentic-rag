@@ -3,6 +3,7 @@ Databricks Foundation Model APIs (Phase 6) means adding one class here."""
 
 from __future__ import annotations
 
+import json
 from typing import Protocol, TypeVar
 
 from pydantic import BaseModel
@@ -25,9 +26,25 @@ class LangChainLLM:
         return self._model.invoke([("system", system), ("user", user)]).content
 
     def structured(self, system: str, user: str, schema: type[T]) -> T:
-        return self._model.with_structured_output(schema).invoke(
-            [("system", system), ("user", user)]
-        )
+        """Tool-calling structured output, falling back to JSON mode.
+
+        Some models occasionally call a tool that doesn't exist or reply in prose, and the
+        provider rejects the request. JSON mode with the schema in the prompt is a reliable
+        second attempt, so one flaky reply doesn't crash the whole agent run."""
+        messages = [("system", system), ("user", user)]
+        try:
+            return self._model.with_structured_output(schema).invoke(messages)
+        except Exception as first_error:  # provider errors differ; retry once regardless
+            json_system = (
+                f"{system}\n\nReply with only a JSON object matching this JSON schema:\n"
+                f"{json.dumps(schema.model_json_schema())}"
+            )
+            try:
+                return self._model.with_structured_output(schema, method="json_mode").invoke(
+                    [("system", json_system), ("user", user)]
+                )
+            except Exception:
+                raise first_error from None
 
 
 def get_llm() -> LLM:

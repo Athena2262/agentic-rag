@@ -35,7 +35,7 @@ def tokenize(text: str) -> list[str]:
 class BM25Index:
     def __init__(self, chunks: list[dict]):
         """chunks: dicts with id, text, metadata (the shape ChromaStore.all_chunks returns)."""
-        self._chunks = chunks
+        self.chunks = chunks
         self._bm25 = BM25Okapi([tokenize(c["text"]) for c in chunks]) if chunks else None
 
     def search(self, query: str, k: int = 20) -> list[dict]:
@@ -44,4 +44,4 @@ class BM25Index:
             return []
         scores = self._bm25.get_scores(tokens)
         top = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
-        return [{**self._chunks[i], "score": float(scores[i])} for i in top if scores[i] > 0]
+        return [{**self.chunks[i], "score": float(scores[i])} for i in top if scores[i] > 0]

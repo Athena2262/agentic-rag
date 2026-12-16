@@ -22,7 +22,7 @@ _Diagram coming in Phase 4._
 
 ## Tech stack
 
-Python 3.11 · uv · LangGraph · Groq (gpt-oss-120b) · Chroma · BM25 · MLflow · Streamlit · FastAPI · Databricks
+Python 3.11 · uv · LangGraph · Groq (Qwen3.8 27B) · Chroma · BM25 · MLflow · Streamlit · FastAPI · Databricks
 
 ## Quickstart
 
@@ -50,14 +50,22 @@ START -> route --docs----> search_docs -> grade --enough--> answer_docs -> END
 
 - **route:** the LLM picks docs / SQL / clarify and writes 2-3 handbook-style rephrasings
   of the question ("baby is born" -> "parental leave policy")
-- **search_docs:** hybrid search with every rephrasing, fused with RRF, reranked
+- **search_docs:** hybrid search with every rephrasing, fused with RRF, then each chunk is
+  reranked against every phrasing and keeps its best score (so rewrites aren't undone).
+  The top 10 chunks each carry a short intro of their page ("page context"), so a chunk
+  cut from the middle of a page still shows the page's main point
 - **grade:** the LLM checks whether the excerpts answer the question; if not, it writes a
   new query and searches once more
 - **sql_query:** LLM-written SQL over a fictional HR database (SQLite), validated as a
   single SELECT and run on a read-only connection
 - **ask_clarification:** for vague questions, or "my" questions when the user is unknown
 - **Citations:** answers cite numbered excerpts; only sources actually cited are returned
-- **LLM:** Groq `openai/gpt-oss-120b` behind an `LLM` interface (swappable for Databricks)
+- **LLM:** Groq `qwen/qwen3.8-27b` behind an `LLM` interface (swappable for Databricks).
+  Structured outputs fall back to JSON mode if a model's tool call fails.
+
+**Model choice:** given identical excerpts for *"What are GitLab's company values?"*,
+`gpt-oss-120b` (normal and high reasoning) answered with the retired CREDIT values, while
+`qwen3.8-27b` correctly led with the current Operating Principles and explained the change.
 
 ## Retrieval pipeline
 

@@ -86,6 +86,9 @@ def ask(question: str, trace: bool = typer.Option(True, help="show the agent's s
             typer.echo(f"  - {step}")
         typer.echo(f"Tools used: {', '.join(result.get('tools_used', [])) or 'none'}\n")
     typer.echo(result["answer"])
+    if result.get("unsupported"):
+        typer.echo(f"\n⚠ Not found in the sources, check before relying on it: "
+                   f"{', '.join(result['unsupported'])}")
     if result.get("sources"):
         typer.echo("\nSources:")
         for src in result["sources"]:
