@@ -17,13 +17,14 @@ class LLM(Protocol):
 
 
 class LangChainLLM:
-    """Wraps any LangChain chat model (ChatGroq today, ChatDatabricks later)."""
+    """Wraps any LangChain chat model (ChatGroq, ChatOpenAI for DeepInfra, ChatDatabricks later)."""
 
     def __init__(self, chat_model):
         self._model = chat_model
 
     def complete(self, system: str, user: str) -> str:
-        return self._model.invoke([("system", system), ("user", user)]).content
+        # .strip(): some providers prefix Qwen replies with blank lines left from its reasoning
+        return self._model.invoke([("system", system), ("user", user)]).content.strip()
 
     def structured(self, system: str, user: str, schema: type[T]) -> T:
         """Tool-calling structured output, falling back to JSON mode.
@@ -47,7 +48,8 @@ class LangChainLLM:
                 raise first_error from None
 
 
-def get_llm() -> LLM:
+def get_llm(model: str | None = None) -> LLM:
+    """The configured LLM; pass `model` to override it (e.g. a separate judge model)."""
     from config import get_settings
 
     s = get_settings()
@@ -57,6 +59,22 @@ def get_llm() -> LLM:
         from langchain_groq import ChatGroq
 
         return LangChainLLM(
-            ChatGroq(model=s.llm_model, api_key=s.groq_api_key, temperature=0, max_retries=3)
+            ChatGroq(model=model or s.llm_model, api_key=s.groq_api_key, temperature=0,
+                     max_retries=6)  # retries honour Groq's per-minute rate-limit waits
+        )
+    if s.llm_provider == "deepinfra":
+        if not s.deepinfra_api_key:
+            raise RuntimeError("DEEPINFRA_API_KEY is not set. Add it to .env")
+        from langchain_openai import ChatOpenAI
+
+        name = model or s.llm_model
+        effort = s.llm_reasoning_effort if name != s.judge_model else ""
+        # DeepInfra serves an OpenAI-compatible API, so the OpenAI client works with a base URL.
+        return LangChainLLM(
+            ChatOpenAI(model=name, api_key=s.deepinfra_api_key,
+                       base_url=s.deepinfra_base_url, temperature=0, max_retries=6,
+                       timeout=180,  # without a timeout a stalled request hangs forever
+                       max_tokens=s.llm_max_tokens,
+                       reasoning_effort=effort or None)
         )
     raise ValueError(f"Unknown LLM provider: {s.llm_provider!r}")

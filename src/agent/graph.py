@@ -209,8 +209,8 @@ def build_graph(llm: LLM, retriever, db_path: Path):
     return g.compile()
 
 
-def build_agent():
-    """Wire the agent with real components from settings."""
+def build_agent(model: str | None = None, retriever=None):
+    """Wire the agent with real components from settings (optionally another LLM model)."""
     from agent.llm import get_llm
     from config import get_settings
     from retrieval.hybrid import build_retriever
@@ -220,7 +220,7 @@ def build_agent():
         from agent.hr_db import create_hr_db
 
         create_hr_db(s.sqlite_path)
-    return build_graph(get_llm(), build_retriever(), s.sqlite_path)
+    return build_graph(get_llm(model), retriever or build_retriever(), s.sqlite_path)
 
 
 def ask(agent, question: str) -> AgentState:

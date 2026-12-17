@@ -97,5 +97,48 @@ def ask(question: str, trace: bool = typer.Option(True, help="show the agent's s
             typer.echo(f"  {label}{where}  {src['url']}")
 
 
+@app.command("eval")
+def evaluate(
+    model: str = typer.Option(None, help="agent LLM (default: LLM_MODEL from .env)"),
+    judge: str = typer.Option(None, help="judge LLM (default: JUDGE_MODEL)"),
+    retrieval_only: bool = typer.Option(False, "--retrieval-only",
+                                        help="score search only: no LLM calls"),
+    limit: int = typer.Option(None, help="only the first N questions"),
+    pause: float = typer.Option(20.0, help="seconds between questions (Groq rate limits)"),
+) -> None:
+    """Evaluate on the golden set and log the run to MLflow. Resumes from cache."""
+    import sys
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    sys.stdout.reconfigure(encoding="utf-8")
+    from agent.tools import TOP_K
+    from config import get_settings
+    from eval.run import load_golden, log_to_mlflow, run_eval
+    from eval.run import retrieval_only as score_retrieval
+
+    s = get_settings()
+    items = load_golden()[:limit] if limit else load_golden()
+    if retrieval_only:
+        from retrieval.hybrid import build_retriever
+
+        rows, summary = score_retrieval(build_retriever(), items, TOP_K)
+        params = {"mode": "retrieval-only", "top_k": TOP_K, "n_questions": len(rows)}
+        run_name, complete = "retrieval-only", True
+    else:
+        agent_model, judge_model = model or s.llm_model, judge or s.judge_model
+        rows, summary, complete = run_eval(agent_model, judge_model, s.data_dir / "eval",
+                                           items, pause_s=pause, log=typer.echo)
+        params = {"mode": "agent", "agent_model": agent_model, "judge_model": judge_model,
+                  "top_k": TOP_K, "n_questions": len(items), "complete": complete}
+        run_name = agent_model + ("" if complete else " (incomplete)")
+    run_id = log_to_mlflow(rows, summary, params, s.mlflow_tracking_uri, run_name)
+    typer.echo(f"\n{'Complete' if complete else 'INCOMPLETE'}: {len(rows)} questions scored")
+    for k, v in summary.items():
+        typer.echo(f"  {k:36} {v}")
+    typer.echo(f"MLflow run {run_id}. View with: mlflow ui --backend-store-uri "
+               f"{s.mlflow_tracking_uri}")
+
+
 if __name__ == "__main__":
     app()

@@ -49,6 +49,34 @@ def test_structured_falls_back_to_json_mode_with_schema_in_prompt():
     assert '"ok"' in chat.last_messages[0][1]  # schema included in the system prompt
 
 
+@pytest.fixture
+def deepinfra(monkeypatch):
+    from config import get_settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "deepinfra")
+    monkeypatch.setenv("DEEPINFRA_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL", "Qwen/Qwen3.8-27B")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_deepinfra_agent_model_has_capped_reasoning_and_timeout(deepinfra):
+    from agent.llm import get_llm
+
+    chat = get_llm()._model
+    assert chat.model_name == "Qwen/Qwen3.8-27B"
+    assert chat.reasoning_effort == "low"
+    assert chat.max_tokens == 8000
+    assert chat.request_timeout == 180
+
+
+def test_deepinfra_judge_keeps_default_reasoning(deepinfra):
+    from agent.llm import get_llm
+
+    assert get_llm("openai/gpt-oss-120b")._model.reasoning_effort is None
+
+
 def test_structured_raises_original_error_if_both_fail():
     chat = FakeChat(tool_calling_works=False, json_mode_works=False)
     with pytest.raises(RuntimeError, match="function_calling failed"):

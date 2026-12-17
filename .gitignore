@@ -31,3 +31,7 @@ Thumbs.db
 
 # Downloaded models
 models/
+
+# MLflow tracking store
+mlflow.db
+mlartifacts/
