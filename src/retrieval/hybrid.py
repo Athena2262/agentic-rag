@@ -29,17 +29,23 @@ class HybridRetriever:
     def __init__(
         self,
         vector: VectorSearch,
-        bm25: BM25Index,
+        bm25: BM25Index | None,
         reranker: Reranker | None = None,
         candidates: int = 20,
         mode: str = "hybrid",  # "hybrid" | "vector" | "bm25": handy for comparisons
+        pages: PageSummaries | None = None,
     ):
+        """`bm25=None` with mode="vector" uses the vector source alone: Databricks Vector
+        Search does its own vector + keyword fusion. `pages` supplies page intros when there
+        is no local BM25 index to build them from."""
+        if bm25 is None and mode != "vector":
+            raise ValueError("mode must be 'vector' when no BM25 index is given")
         self.vector = vector
         self.bm25 = bm25
         self.reranker = reranker or NoopReranker()
         self.candidates = candidates
         self.mode = mode
-        self.pages = PageSummaries(bm25.chunks)
+        self.pages = pages or PageSummaries(bm25.chunks if bm25 else [])
 
     def _ranked_lists(self, query: str) -> list[list[dict]]:
         lists = []
@@ -74,12 +80,18 @@ class HybridRetriever:
 
 
 def build_retriever(reranker: str = "cross-encoder", mode: str = "hybrid") -> HybridRetriever:
-    """Wire up the retriever from settings: Chroma + a BM25 index built from the same chunks."""
+    """Wire up the retriever from settings: Chroma + a BM25 index built from the same chunks,
+    or Databricks Vector Search when RETRIEVAL_PROVIDER=databricks."""
     from config import get_settings
-    from ingest.embed import ChromaStore, get_embedder
     from retrieval.rerank import get_reranker
 
     s = get_settings()
+    if s.retrieval_provider == "databricks":
+        from dbx.vector_index import build_databricks_retriever
+
+        return build_databricks_retriever(s, get_reranker(reranker))
+    from ingest.embed import ChromaStore, get_embedder  # local only: not in the served model
+
     store = ChromaStore(s.chroma_dir, get_embedder(s.embedding_provider))
     return HybridRetriever(
         store, BM25Index(store.all_chunks()), get_reranker(reranker), mode=mode

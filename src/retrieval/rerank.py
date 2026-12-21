@@ -21,9 +21,15 @@ class NoopReranker:
 class CrossEncoderReranker:
     """ms-marco-MiniLM-L-6-v2 cross-encoder via fastembed (ONNX, CPU, no API key)."""
 
-    def __init__(self, model: str = "Xenova/ms-marco-MiniLM-L-6-v2", cache_dir: str = "models"):
+    MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+    def __init__(self, model: str = MODEL, cache_dir: str | None = None):
         from fastembed.rerank.cross_encoder import TextCrossEncoder
 
+        if cache_dir is None:
+            from config import get_settings
+
+            cache_dir = str(get_settings().reranker_cache_dir)
         self._model = TextCrossEncoder(model, cache_dir=cache_dir)
 
     def rerank(self, query: str, candidates: list[dict], k: int) -> list[dict]:

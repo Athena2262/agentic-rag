@@ -163,12 +163,16 @@ def run_eval(
     return rows, summarize(rows), complete
 
 
-def log_to_mlflow(rows, summary, params: dict, tracking_uri: str, run_name: str) -> str:
+def log_to_mlflow(rows, summary, params: dict, settings, run_name: str,
+                  tags: dict | None = None) -> str:
+    """Log one eval run (params, metrics, per-question table) to the configured MLflow store:
+    the local mlflow.db or the Databricks workspace."""
     import mlflow
 
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment("agentic-rag-eval")
-    with mlflow.start_run(run_name=run_name) as run:
+    from tracking import use_tracking
+
+    use_tracking(settings)
+    with mlflow.start_run(run_name=run_name, tags=tags) as run:
         mlflow.log_params(params)
         mlflow.log_metrics({k: float(v) for k, v in summary.items()})
         if rows:

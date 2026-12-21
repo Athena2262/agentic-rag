@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -18,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from agent import prompts
-from agent.hr_db import SCHEMA_DESCRIPTION
+from agent.hr_db import SQLITE, SQLDialect, schema_description
 from agent.llm import LLM
 from agent.tools import SQLError, ask_clarification, search_docs, sql_query
 from agent.verify import find_unsupported
@@ -91,11 +92,19 @@ def cited_sources(answer: str, chunks: list[dict]) -> list[dict]:
     return sources
 
 
-def build_graph(llm: LLM, retriever, db_path: Path):
+SQLRunner = Callable[[str], dict]  # SQL text -> {"columns", "rows", "truncated"}
+
+
+def build_graph(llm: LLM, retriever, sql: Path | SQLRunner, dialect: SQLDialect = SQLITE):
+    """`sql` is the SQLite file (local) or any function that runs a validated SELECT, such as
+    the Databricks SQL warehouse runner."""
+    run_query: SQLRunner = sql if callable(sql) else (lambda q, p=sql: sql_query(p, q))
+    schema = schema_description(dialect)
+    sql_writer = prompts.SQL_WRITER.format(dialect=dialect.name, schema=schema,
+                                           like_hint=dialect.like_hint)
+
     def route(state: AgentState) -> AgentState:
-        d = llm.structured(
-            prompts.ROUTER.format(schema=SCHEMA_DESCRIPTION), state["question"], RouteDecision
-        )
+        d = llm.structured(prompts.ROUTER.format(schema=schema), state["question"], RouteDecision)
         out: AgentState = {"route": d.route, "steps": [f"route -> {d.route}"], "searches": 0,
                            "tools_used": []}
         if d.route == "docs":
@@ -159,11 +168,9 @@ def build_graph(llm: LLM, retriever, db_path: Path):
         user = state["question"]
         steps = list(state["steps"])
         for attempt in range(2):  # one retry, feeding the error back to the LLM
-            sql = extract_sql(
-                llm.complete(prompts.SQL_WRITER.format(schema=SCHEMA_DESCRIPTION), user)
-            )
+            sql = extract_sql(llm.complete(sql_writer, user))
             try:
-                result = sql_query(db_path, sql)
+                result = run_query(sql)
                 steps.append(f"sql_query -> {len(result['rows'])} rows")
                 return {"sql": sql, "sql_result": result, "steps": steps,
                         "tools_used": [*state.get("tools_used", []), "sql_query"]}
@@ -216,11 +223,21 @@ def build_agent(model: str | None = None, retriever=None):
     from retrieval.hybrid import build_retriever
 
     s = get_settings()
+    if s.mlflow_tracing:
+        from tracking import enable_tracing
+
+        enable_tracing(s)
+    retriever = retriever or build_retriever()
+    if s.sql_provider == "databricks":
+        from agent.hr_db import DATABRICKS
+        from dbx.sql import DatabricksSQL
+
+        return build_graph(get_llm(model), retriever, DatabricksSQL.from_settings(s), DATABRICKS)
     if not s.sqlite_path.exists():
         from agent.hr_db import create_hr_db
 
         create_hr_db(s.sqlite_path)
-    return build_graph(get_llm(model), retriever or build_retriever(), s.sqlite_path)
+    return build_graph(get_llm(model), retriever, s.sqlite_path)
 
 
 def ask(agent, question: str) -> AgentState:

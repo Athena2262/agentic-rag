@@ -49,6 +49,25 @@ def test_structured_falls_back_to_json_mode_with_schema_in_prompt():
     assert '"ok"' in chat.last_messages[0][1]  # schema included in the system prompt
 
 
+REASONING_REPLY = [{"type": "reasoning", "summary": [{"text": "thinking..."}]},
+                   {"type": "text", "text": '```json\n{"ok": true}\n```'}]
+
+
+def test_message_text_keeps_only_text_blocks():
+    from agent.llm import message_text
+
+    assert message_text("  hi \n") == "hi"
+    assert message_text(REASONING_REPLY) == '```json\n{"ok": true}\n```'
+
+
+def test_structured_parses_plain_text_json_when_structured_modes_fail():
+    """Databricks reasoning models reply in blocks that LangChain's JSON mode can't parse."""
+    chat = FakeChat(tool_calling_works=False, json_mode_works=False)
+    chat.invoke = lambda messages: type("Msg", (), {"content": REASONING_REPLY})()
+    assert LangChainLLM(chat).structured("sys", "user", Out).ok
+    assert chat.methods == ["function_calling", "json_mode"]
+
+
 @pytest.fixture
 def deepinfra(monkeypatch):
     from config import get_settings

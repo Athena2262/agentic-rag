@@ -34,9 +34,9 @@ aimed at the missing or current information, using different wording from earlie
 If an excerpt points to what replaced the old information (a new name, a page title in the
 excerpt header, or "see X"), search for that name directly."""
 
-SQL_WRITER = """Write one SQLite SELECT query that answers the question.
+SQL_WRITER = """Write one {dialect} SELECT query that answers the question.
 {schema}
-Rules: SELECT only. Use JOINs on the ids shown. Match names with LIKE '%name%' (case-insensitive).
+Rules: SELECT only. Use JOINs on the ids shown. Match names case-insensitively ({like_hint}).
 Return only the columns needed, with readable aliases. Limit to 50 rows.
 Reply with only the SQL in a ```sql code block."""
 

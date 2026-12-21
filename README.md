@@ -95,6 +95,70 @@ Early eyeball check on 10 sample questions (top-1 result is the right section):
 Example: *"How do I report a security incident?"* went from *Anti-Harassment > Reporting a
 Physical Threat* to *Security > Reporting an Incident*. Measured metrics are under [Results](#results).
 
+## Databricks (Phase 6)
+
+Every part runs either locally or on Databricks, chosen separately in `.env`, so the port can
+be done and validated one step at a time. The agent, prompts, golden set and tests are shared.
+
+| Part | Local | Databricks | Switch |
+|---|---|---|---|
+| Chunks + HR data | `data/chunks.jsonl`, SQLite | Delta tables in Unity Catalog | `agentic-rag dbx-setup` |
+| Retrieval | Chroma + BM25 → RRF | Vector Search hybrid query (managed GTE embeddings) | `RETRIEVAL_PROVIDER` |
+| Reranking, page context | cross-encoder, page intros | same, on top of Vector Search | — |
+| HR SQL tool | SQLite (read-only) | SQL warehouse (same SELECT-only check) | `SQL_PROVIDER` |
+| LLM | Groq / DeepInfra | Model Serving endpoint (OpenAI-compatible) | `LLM_PROVIDER` |
+
+Code: [src/dbx/](src/dbx/), tested offline against fakes in [tests/test_dbx.py](tests/test_dbx.py).
+
+**Runbook** (needs a workspace; a free trial works):
+
+```bash
+# 1. Add DATABRICKS_HOST and DATABRICKS_TOKEN to .env
+uv run agentic-rag dbx-setup        # Delta tables + Vector Search endpoint + index
+uv run agentic-rag dbx-check        # row counts match local, index ready, sample search
+
+# 2. Retrieval-only eval on Vector Search (no LLM calls), compare with local
+RETRIEVAL_PROVIDER=databricks uv run agentic-rag eval --retrieval-only
+
+# 3. Full agent eval on Databricks (in .env: RETRIEVAL_PROVIDER, SQL_PROVIDER and
+#    LLM_PROVIDER=databricks, LLM_MODEL=<serving endpoint>, JUDGE_MODEL=<endpoint>)
+uv run agentic-rag eval --pause 0
+```
+
+Eval answers are cached per backend, so Databricks runs never reuse local answers, and MLflow
+logs which providers each run used.
+
+**MLflow on Databricks** (runs and traces in the workspace instead of `mlflow.db`):
+
+```bash
+uv run agentic-rag mlflow-sync      # copy existing local eval runs to Databricks (skips copies)
+# in .env: MLFLOW_TRACKING_URI=databricks  → new eval runs go to Experiments > agentic-rag-eval
+# in .env: MLFLOW_TRACING=true             → every agent run is traced
+```
+
+Traces record each graph step, every LLM call with its timing and the chunks each search
+returned. On Databricks they are stored as Delta tables in Unity Catalog
+(`workspace.agentic_rag`, written through the SQL warehouse). The agent is wrapped in MLflow's
+`ResponsesAgent` interface ([src/agent/responses_agent.py](src/agent/responses_agent.py)), the
+format Databricks needs to register and deploy it.
+
+**Deploy the agent** (Unity Catalog model + Model Serving endpoint + Review App):
+
+```bash
+uv run agentic-rag dbx-deploy                 # secret, register, deploy (~15 min to ready)
+uv run agentic-rag dbx-endpoint               # endpoint state
+uv run agentic-rag dbx-endpoint "How many employees are in Engineering?"
+```
+
+`dbx-deploy` stores the LLM key from `.env` as a Databricks secret (`agentic-rag` scope),
+logs the agent as an MLflow model (the `HandbookAgent` object + the source folders, with
+pinned requirements; the endpoint downloads the reranker model from Hugging Face on start) and registers it as a new version of
+`workspace.agentic_rag.handbook_agent`. It then deploys it with `agents.deploy()` to the
+`agentic-rag-agent` endpoint (scale to zero). The endpoint runs Databricks retrieval and SQL
+with its own credentials, limited to the declared resources (index, warehouse, tables), and
+reads the key from the secret ([src/dbx/deploy.py](src/dbx/deploy.py)). The deployed LLM is
+DeepInfra Qwen3.8, the best model in the eval.
+
 ## Roadmap
 
 - [x] Phase 1: Project scaffold

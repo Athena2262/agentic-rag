@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -35,8 +36,21 @@ CREATE TABLE pto (
 );
 """
 
-# Plain-English description given to the LLM so it can write correct SQL.
-SCHEMA_DESCRIPTION = """Tables (SQLite):
+@dataclass(frozen=True)
+class SQLDialect:
+    """What the LLM needs to know to write SQL for one engine."""
+
+    name: str
+    like_hint: str
+
+
+SQLITE = SQLDialect("SQLite", "name LIKE '%x%' is already case-insensitive")
+DATABRICKS = SQLDialect("Databricks SQL", "use name ILIKE '%x%'; LIKE is case-sensitive here")
+
+
+def schema_description(dialect: SQLDialect = SQLITE) -> str:
+    """Plain-English description given to the LLM so it can write correct SQL."""
+    return f"""Tables ({dialect.name}):
 - departments(id, name)
 - employees(id, name, email, title, department_id -> departments.id,
             manager_id -> employees.id (NULL for department heads), country,
@@ -44,6 +58,10 @@ SCHEMA_DESCRIPTION = """Tables (SQLite):
 - pto(employee_id -> employees.id, year, days_taken, days_planned)
 Notes: GitLab has no fixed PTO allowance (flexible "take what you need" policy), so pto only
 records days taken and planned. Names are unique. Current year is in pto.year."""
+
+
+SCHEMA_DESCRIPTION = schema_description(SQLITE)
+TABLES = ("departments", "employees", "pto")
 
 DEPARTMENTS = ["Engineering", "Product", "Sales", "Marketing", "People", "Finance", "Security",
                "Support"]

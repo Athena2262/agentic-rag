@@ -21,8 +21,27 @@ TOP_K = 10  # chunks given to the LLM per search
 
 def search_docs(retriever, queries: list[str], k: int = TOP_K) -> list[dict]:
     """Hybrid search with the question and its rewrites; each chunk keeps its best rerank
-    score across all phrasings."""
-    return retriever.retrieve_multi(queries, k=k)
+    score across all phrasings.
+
+    Inside a traced agent run, this adds a RETRIEVER span that lists the chunks found, so the
+    trace shows what the LLM was given. Outside one (tests, retrieval-only eval) it records
+    nothing."""
+    import mlflow
+
+    if mlflow.get_current_active_span() is None:
+        return retriever.retrieve_multi(queries, k=k)
+
+    from mlflow.entities import SpanType
+
+    with mlflow.start_span(name="search_docs", span_type=SpanType.RETRIEVER) as span:
+        span.set_inputs({"queries": queries, "k": k})
+        chunks = retriever.retrieve_multi(queries, k=k)
+        span.set_outputs([
+            {"id": c["id"], "page_content": c["text"],
+             "metadata": {**c["metadata"], "score": c.get("score")}}
+            for c in chunks
+        ])
+    return chunks
 
 
 def validate_sql(sql: str) -> str:

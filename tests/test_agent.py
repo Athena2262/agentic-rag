@@ -143,6 +143,27 @@ def test_sql_path_runs_query_and_cites_database(db):
     assert out["sources"][0]["title"].startswith("HR database")
 
 
+def test_sql_path_can_run_on_any_backend():
+    """The Databricks SQL warehouse plugs in as a function; the prompt names its dialect."""
+    from agent.hr_db import DATABRICKS
+
+    ran, prompts_seen = [], []
+    llm = FakeLLM([RouteDecision(route="sql")], answer="8 people [HR database]",
+                  completions=["```sql\nSELECT COUNT(*) FROM employees\n```"])
+    original = llm.complete
+    llm.complete = lambda system, user: prompts_seen.append(system) or original(system, user)
+
+    def runner(sql):
+        ran.append(sql)
+        return {"columns": ["n"], "rows": [[8]], "truncated": False}
+
+    out = build_graph(llm, FakeRetriever(), runner, DATABRICKS).invoke(
+        {"question": "How many in Engineering?"})
+    assert ran == ["SELECT COUNT(*) FROM employees"]
+    assert out["sql_result"]["rows"] == [[8]]
+    assert "Databricks SQL" in prompts_seen[0] and "ILIKE" in prompts_seen[0]
+
+
 def test_sql_error_is_fed_back_for_one_retry(db):
     llm = FakeLLM([RouteDecision(route="sql")],
                   completions=["SELECT nme FROM employees",            # typo -> error
