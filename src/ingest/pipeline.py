@@ -22,14 +22,17 @@ class IngestStats:
     stored: int
 
 
-def build_chunks(raw_dir: Path, pages: list[DownloadedPage]) -> list[Chunk]:
+def build_chunks(
+    raw_dir: Path, pages: list[DownloadedPage], max_chars: int = 1500, overlap: int = 200
+) -> list[Chunk]:
     chunks: list[Chunk] = []
     for page in pages:
         raw = (raw_dir / page.local_path).read_text(encoding="utf-8", errors="replace")
         fallback = Path(page.local_path).parent.name if page.local_path.endswith("_index.md") \
             else Path(page.local_path).stem
         doc = clean_markdown(raw, fallback_title=fallback.replace("-", " ").title())
-        chunks += chunk_document(doc.body, title=doc.title, url=page.url, doc_id=page.local_path)
+        chunks += chunk_document(doc.body, title=doc.title, url=page.url, doc_id=page.local_path,
+                                 max_chars=max_chars, overlap=overlap)
     return chunks
 
 

@@ -1,5 +1,7 @@
 """Command-line entry point. Commands are added phase by phase."""
 
+from typing import Annotated
+
 import typer
 
 app = typer.Typer(help="Agentic RAG enterprise knowledge assistant")
@@ -188,6 +190,48 @@ def _where_runs_are(s) -> str:
     return f"View with: mlflow ui --backend-store-uri {s.mlflow_tracking_uri}"
 
 
+@app.command()
+def ablation(
+    group: Annotated[list[str] | None, typer.Option(
+        "--group", help="only these groups: components, rrf_k, chunk size, embedder "
+                        "(baseline always runs)")] = None,
+    log_runs: bool = typer.Option(True, "--mlflow/--no-mlflow", help="log each run to MLflow"),
+) -> None:
+    """Change one retrieval setting at a time and compare search scores. No LLM calls."""
+    import sys
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    sys.stdout.reconfigure(encoding="utf-8")
+    from dataclasses import asdict
+
+    from agent.tools import TOP_K
+    from config import get_settings
+    from eval.ablation import EXPERIMENTS, AblationRunner, format_table
+    from eval.run import load_golden, log_to_mlflow
+
+    s = get_settings()
+    chosen = [e for e in EXPERIMENTS if e.group == "baseline" or not group or e.group in group]
+    runner = AblationRunner(s.data_dir / "raw", s.data_dir / "ablation",
+                            str(s.reranker_cache_dir), log=typer.echo)
+    items, results = load_golden(), []
+    for i, exp in enumerate(chosen, 1):
+        typer.echo(f"[{i}/{len(chosen)}] {exp.group}: {exp.name}")
+        r = runner.run(exp, items, TOP_K)
+        results.append(r)
+        typer.echo(f"  hit {r['retrieval_hit']}  recall {r['retrieval_recall']}  "
+                   f"mrr {r['retrieval_mrr']}")
+        if log_runs:
+            params = {"mode": "ablation", "top_k": TOP_K, "n_chunks": r["n_chunks"],
+                      **{k: v for k, v in asdict(exp).items() if k != "name"}}
+            metrics = {k: v for k, v in r.items() if k.startswith("retrieval_")}
+            log_to_mlflow([], metrics, params, s, f"ablation: {exp.name}",
+                          tags={"ablation_group": exp.group})
+    typer.echo("\n" + format_table(results))
+    typer.echo(f"\n{len(items)} golden questions; {results[0]['n_scored']} have an expected page "
+               "(one question = about 0.048 of hit rate).")
+
+
 @app.command("mlflow-sync")
 def mlflow_sync(
     source: str = typer.Option("sqlite:///mlflow.db", help="local MLflow store to copy from"),
@@ -340,7 +384,8 @@ def dbx_endpoint(
     from dbx.deploy import ENDPOINT_NAME
 
     sys.stdout.reconfigure(encoding="utf-8")
-    w = workspace_client(get_settings())
+    # an answer can take minutes when the endpoint is waking up from zero
+    w = workspace_client(get_settings(), timeout_seconds=300)
     ep = w.serving_endpoints.get(ENDPOINT_NAME)
     state = ep.state
     ready = getattr(state.ready, "value", state.ready)

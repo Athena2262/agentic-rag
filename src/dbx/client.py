@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 
-def workspace_client(settings):
+def workspace_client(settings, timeout_seconds: int | None = None):
     """A WorkspaceClient from DATABRICKS_HOST / DATABRICKS_TOKEN in .env.
 
     Without a token, the SDK's default login is used: inside a Model Serving endpoint that
     is the endpoint's own credentials for the resources the model declared."""
     from databricks.sdk import WorkspaceClient
 
+    extra = {"http_timeout_seconds": timeout_seconds} if timeout_seconds else {}
     if settings.databricks_host and settings.databricks_token:
-        return WorkspaceClient(host=settings.databricks_host, token=settings.databricks_token)
+        return WorkspaceClient(host=settings.databricks_host, token=settings.databricks_token,
+                               **extra)
     try:
-        return WorkspaceClient()
+        return WorkspaceClient(**extra)
     except Exception as e:
         raise RuntimeError("Set DATABRICKS_HOST and DATABRICKS_TOKEN in .env") from e
 

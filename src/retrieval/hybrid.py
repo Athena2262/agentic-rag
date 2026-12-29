@@ -34,6 +34,7 @@ class HybridRetriever:
         candidates: int = 20,
         mode: str = "hybrid",  # "hybrid" | "vector" | "bm25": handy for comparisons
         pages: PageSummaries | None = None,
+        rrf_k: int = 60,
     ):
         """`bm25=None` with mode="vector" uses the vector source alone: Databricks Vector
         Search does its own vector + keyword fusion. `pages` supplies page intros when there
@@ -45,6 +46,7 @@ class HybridRetriever:
         self.reranker = reranker or NoopReranker()
         self.candidates = candidates
         self.mode = mode
+        self.rrf_k = rrf_k  # RRF's smoothing constant; 60 is the usual default
         self.pages = pages or PageSummaries(bm25.chunks if bm25 else [])
 
     def _ranked_lists(self, query: str) -> list[list[dict]]:
@@ -56,7 +58,7 @@ class HybridRetriever:
         return lists
 
     def retrieve(self, query: str, k: int = 5) -> list[dict]:
-        fused = rrf(self._ranked_lists(query), top_n=self.candidates)
+        fused = rrf(self._ranked_lists(query), k=self.rrf_k, top_n=self.candidates)
         return self.reranker.rerank(query, fused, k)
 
     def retrieve_multi(self, queries: list[str], k: int = 5) -> list[dict]:
@@ -69,7 +71,7 @@ class HybridRetriever:
         """
         queries = list(dict.fromkeys(q.strip() for q in queries if q.strip()))
         lists = [lst for q in queries for lst in self._ranked_lists(q)]
-        fused = rrf(lists, top_n=self.candidates * 2)
+        fused = rrf(lists, k=self.rrf_k, top_n=self.candidates * 2)
         best: dict[str, dict] = {}
         for q in queries:
             for item in self.reranker.rerank(q, fused, len(fused)):
